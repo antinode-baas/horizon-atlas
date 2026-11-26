@@ -17,9 +17,10 @@
   --toast-bg: color-mix(in srgb, var(--accent) 10%, var(--surface-elevated));
   --toast-text: var(--text);
   --toast-border: color-mix(in srgb, var(--accent) 28%, var(--line));
-  --toast-error-bg: color-mix(in srgb, #dc2626 8%, var(--surface-elevated));
+  --danger: #dc2626;
+  --toast-error-bg: color-mix(in srgb, var(--danger) 8%, var(--surface-elevated));
   --toast-error-text: var(--text);
-  --toast-error-border: color-mix(in srgb, #dc2626 35%, var(--line));
+  --toast-error-border: color-mix(in srgb, var(--danger) 35%, var(--line));
   --radius: 14px;
   --radius-sm: 10px;
   --max: 720px;
@@ -899,13 +900,17 @@ html[data-theme="glass"] {
   --accent-glow: rgba(125, 211, 252, 0.38);
   --shadow: 0 16px 48px rgba(0, 0, 0, 0.38);
   --shadow-sm: 0 6px 20px rgba(0, 0, 0, 0.28);
-  /* Opaque notice surfaces — light text on frosted cards is unreadable. */
-  --toast-bg: color-mix(in srgb, var(--glass-bg-color-mid) 90%, #0f172a);
-  --toast-text: #f8fafc;
-  --toast-border: rgb(255 255 255 / calc(0.22 * var(--glass-ui-opacity, 1)));
-  --toast-error-bg: color-mix(in srgb, #7f1d1d 48%, var(--glass-bg-color-mid));
-  --toast-error-text: #fef2f2;
-  --toast-error-border: color-mix(in srgb, #f87171 42%, var(--glass-bg-color-end));
+  /* Toast surfaces — match owner dashboard semantics (accent + elevated surface). */
+  --toast-bg: color-mix(in srgb, var(--accent) 14%, var(--surface-elevated));
+  --toast-text: var(--text);
+  --toast-border: color-mix(
+    in srgb,
+    var(--accent) 30%,
+    rgb(255 255 255 / calc(0.14 * var(--glass-ui-opacity, 1)))
+  );
+  --toast-error-bg: color-mix(in srgb, var(--danger) 10%, var(--surface-elevated));
+  --toast-error-text: var(--text);
+  --toast-error-border: color-mix(in srgb, var(--danger) 32%, var(--line));
 }
 
 html[data-theme="glass"] body {
