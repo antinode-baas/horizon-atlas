@@ -94,6 +94,23 @@ function setAiFabVisible(visible) {
   if (!visible) closeAiOverlay();
 }
 
+function tenantIdFromSession(session) {
+  if (!session || typeof session !== 'object') return '';
+  const tenant = session.tenant && typeof session.tenant === 'object' ? session.tenant : null;
+  return String(tenant?.tenant_id || tenant?.tenantId || session.tenant_id || '').trim();
+}
+
+/** GET /session — full tenant shape for billing, AI, and dashboard routes (TENANT_SDK.md). */
+async function refreshTenantSession(fallback) {
+  if (!antinode) return fallback ?? null;
+  try {
+    const fresh = await antinode.session();
+    return fresh?.signed_in ? fresh : fallback ?? null;
+  } catch (e) {
+    return fallback ?? null;
+  }
+}
+
 function setSessionUi(session) {
   lastGatewaySession = session && typeof session === 'object' ? session : null;
   const signedIn = !!(session && session.signed_in);
@@ -640,7 +657,14 @@ function wireAccountBtn() {
       showError('Sign in first.');
       return;
     }
-    antinode.account_dashboard().catch((err) => showError(err?.message || String(err)));
+    (async () => {
+      try {
+        await antinode.session();
+        await antinode.account_dashboard();
+      } catch (err) {
+        showError(err?.message || String(err));
+      }
+    })();
   });
 }
 
@@ -817,10 +841,10 @@ async function handleSignIn() {
     await loadAntinode();
   }
   // Tenant loader defaults scope — see services/docs/TENANT_SDK.md
-  const session = await antinode.login();
-  if (session?.signed_in) {
-    setSessionUi(session);
-  }
+  const loginResult = await antinode.login();
+  if (!loginResult?.signed_in) return;
+  const session = await refreshTenantSession(loginResult);
+  setSessionUi(session);
 }
 
 function handleSaveEntry() {
@@ -871,22 +895,31 @@ async function bootstrap() {
 
   let wasSignedIn = false;
   antinode.on_session_change((session) => {
-    const signedIn = !!(session && session.signed_in);
-    setSessionUi(session);
-    if (signedIn && !wasSignedIn) {
+    const applySession = (snapshot) => {
+      const signedIn = !!(snapshot && snapshot.signed_in);
+      setSessionUi(snapshot);
+      if (signedIn && !wasSignedIn) {
       scheduleWeatherRefresh().catch(() => {});
       scheduleAiMount().catch(() => {});
-      scheduleGoogleDriveRefresh({ forceLoading: true }).catch(() => {});
-      renderEntries();
+        scheduleGoogleDriveRefresh({ forceLoading: true }).catch(() => {});
+        renderEntries();
+      }
+      if (!signedIn) {
+        cachedSecret = null;
+        googleDriveConnected = false;
+        googleDriveStatus = 'idle';
+        closeAiOverlay();
+        setDriveUi();
+      }
+      wasSignedIn = signedIn;
+    };
+
+    const signedIn = !!(session && session.signed_in);
+    if (signedIn && !tenantIdFromSession(session)) {
+      void refreshTenantSession(session).then((fresh) => applySession(fresh ?? session));
+      return;
     }
-    if (!signedIn) {
-      cachedSecret = null;
-      googleDriveConnected = false;
-      googleDriveStatus = 'idle';
-      closeAiOverlay();
-      setDriveUi();
-    }
-    wasSignedIn = signedIn;
+    applySession(session);
   });
 
   const session = await antinode.session().catch(() => null);
