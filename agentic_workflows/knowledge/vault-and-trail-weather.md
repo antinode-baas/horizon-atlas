@@ -15,7 +15,7 @@ The demo reads **`HORIZON_WEATHER_KEY`** from the Antinode secrets vault. Site o
 ## Weather card behavior
 
 1. Visitor signs in.
-2. App loads the secret via `antinode.getSecret('HORIZON_WEATHER_KEY')`.
+2. App loads the secret via `antinode.secret('HORIZON_WEATHER_KEY')`.
 3. Destination field (default **Mount Tamalpais**) is geocoded, then current conditions are shown on the trail card.
 4. **Refresh weather** reloads the secret and fetches again.
 

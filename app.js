@@ -5,7 +5,6 @@ const SKILL_DEMO_NOTE = 'Demo only — this skill returns illustrative data from
 const cfg = window.HORIZON_ATLAS_CONFIG || {};
 const params = new URLSearchParams(window.location.search);
 const gatewayUrl = String(params.get('gateway') || cfg.gatewayUrl || '').replace(/\/$/, '');
-const dashboardBasePath = String(cfg.dashboardBasePath || '/dashboard').replace(/\/$/, '');
 const secretName = String(cfg.secretName || 'HORIZON_WEATHER_KEY');
 
 function assertGatewayConfigured() {
@@ -52,6 +51,7 @@ const els = {
 };
 
 let antinode = null;
+let sessionHost = null;
 let cachedSecret = null;
 let googleDriveConnected = false;
 let googleDriveStatus = 'idle';
@@ -92,23 +92,6 @@ function todayIso() {
 function setAiFabVisible(visible) {
   els.aiFab?.classList.toggle('hidden', !visible);
   if (!visible) closeAiOverlay();
-}
-
-function tenantIdFromSession(session) {
-  if (!session || typeof session !== 'object') return '';
-  const tenant = session.tenant && typeof session.tenant === 'object' ? session.tenant : null;
-  return String(tenant?.tenant_id || tenant?.tenantId || session.tenant_id || '').trim();
-}
-
-/** GET /session — full tenant shape for billing, AI, and dashboard routes (TENANT_SDK.md). */
-async function refreshTenantSession(fallback) {
-  if (!antinode) return fallback ?? null;
-  try {
-    const fresh = await antinode.session();
-    return fresh?.signed_in ? fresh : fallback ?? null;
-  } catch (e) {
-    return fallback ?? null;
-  }
 }
 
 function setSessionUi(session) {
@@ -338,33 +321,6 @@ function buildSessionSnapshot() {
   };
 }
 
-function googleTenantPath(tenantId, suffix) {
-  return `${dashboardBasePath}/tenants/${encodeURIComponent(tenantId)}/integrations/google${suffix}`;
-}
-
-async function parseGatewayError(res) {
-  const text = await res.text().catch(() => '');
-  try {
-    const json = JSON.parse(text);
-    return json.message || json.error || text || res.statusText;
-  } catch (e) {
-    return text || res.statusText;
-  }
-}
-
-async function fetchWithTenantCreds(path, init = {}) {
-  return fetch(`${gatewayUrl}${path}`, { credentials: 'include', ...init });
-}
-
-async function requireTenantId() {
-  if (!antinode) throw new Error('Antinode SDK not loaded');
-  const session = await antinode.session();
-  if (!session?.signed_in) throw new Error('Sign in required');
-  const tenantId = String(session?.tenant?.tenant_id || '').trim();
-  if (!tenantId) throw new Error('Tenant id missing from session');
-  return tenantId;
-}
-
 function driveWebViewUrl(fileId) {
   const id = String(fileId || '').trim();
   if (!id) return '';
@@ -394,16 +350,8 @@ function buildEntryExportFile(entry) {
 }
 
 async function uploadFileToDrive(file) {
-  const tenantId = await requireTenantId();
-  const body = new FormData();
-  body.append('file', file);
-  body.append('name', file.name);
-  const res = await fetchWithTenantCreds(googleTenantPath(tenantId, '/drive/upload'), {
-    method: 'POST',
-    body,
-  });
-  if (!res.ok) throw new Error(await parseGatewayError(res));
-  const payload = await res.json();
+  if (!antinode?.google?.upload) throw new Error('Antinode Google Drive SDK unavailable');
+  const payload = await antinode.google.upload(file);
   const fileId = String(payload?.file?.drive_file_id || '').trim();
   if (!fileId) throw new Error('Upload succeeded but file id was missing');
   return { payload, fileId };
@@ -501,29 +449,27 @@ async function refreshGoogleDriveStatus({ forceLoading = false } = {}) {
   }
 
   try {
-    const tenantId = await requireTenantId();
-    const res = await fetchWithTenantCreds(googleTenantPath(tenantId, '/connection'));
-    if (res.status === 403) {
-      const err = await res.json().catch(() => ({}));
-      if (err.error === 'google_integration_disabled') {
-        googleDriveConnected = false;
-        googleDriveStatus = 'disabled';
-        setDriveUi();
-        showDriveEntryToast(
-          'Google services are off for this site. Enable them in Antinode Manage → Google.',
-          { isError: true },
-        );
-        notifyProductContextChanged();
-        return;
-      }
+    if (!antinode?.google?.connection) {
+      throw new Error('Antinode Google SDK unavailable');
     }
-    if (!res.ok) {
+    const body = await antinode.google.connection();
+    if (body?.disabled || body?.error === 'google_integration_disabled') {
+      googleDriveConnected = false;
+      googleDriveStatus = 'disabled';
+      setDriveUi();
+      showDriveEntryToast(
+        'Google services are off for this site. Enable them in Antinode Manage → Google.',
+        { isError: true },
+      );
+      notifyProductContextChanged();
+      return;
+    }
+    if (body?.status && !body.connected) {
       googleDriveConnected = false;
       googleDriveStatus = 'error';
       setDriveUi();
       return;
     }
-    const body = await res.json();
     googleDriveConnected = !!body.connected;
     googleDriveStatus = googleDriveConnected ? 'ready' : 'idle';
     setDriveUi();
@@ -537,16 +483,8 @@ async function refreshGoogleDriveStatus({ forceLoading = false } = {}) {
 
 async function startGoogleDriveConnect() {
   try {
-    const tenantId = await requireTenantId();
-    const returnTo = window.location.href.split('#')[0];
-    const qs = new URLSearchParams({ return_to: returnTo });
-    const res = await fetchWithTenantCreds(
-      `${googleTenantPath(tenantId, '/oauth/authorize')}?${qs}`,
-    );
-    if (!res.ok) throw new Error(await parseGatewayError(res));
-    const { url } = await res.json();
-    if (!url) throw new Error('Authorize URL missing from gateway');
-    window.location.href = url;
+    if (!antinode?.google?.startConnect) throw new Error('Antinode Google SDK unavailable');
+    await antinode.google.startConnect();
   } catch (err) {
     showDriveEntryToast(err?.message || String(err), { isError: true });
   }
@@ -659,7 +597,6 @@ function wireAccountBtn() {
     }
     (async () => {
       try {
-        await antinode.session();
         await antinode.account_dashboard();
       } catch (err) {
         showError(err?.message || String(err));
@@ -730,6 +667,29 @@ function scheduleAiMount() {
   return aiMountPromise;
 }
 
+function vaultSecretErrorDetail(err) {
+  const message = String(err?.message || err || '').trim();
+  if (!message) {
+    return `Add ${secretName} on the website tenant for ${window.location.origin}, then refresh.`;
+  }
+  if (/rate limit/i.test(message)) {
+    return 'Rate limited — wait a minute, then refresh.';
+  }
+  if (/origin/i.test(message) || /not registered/i.test(message)) {
+    return `${message} Register ${window.location.origin} on that tenant (Manage → Domains), then refresh.`;
+  }
+  if (/secret not found/i.test(message) || /no secret/i.test(message)) {
+    return (
+      `No client-visible secret "${secretName}" for this site tenant. In Manage, select the website whose origin is `
+      + `${window.location.origin} (not the dashboard origin), add name ${secretName} with any non-empty value, then Refresh weather.`
+    );
+  }
+  if (/authentication/i.test(message) || /401/.test(message)) {
+    return 'Sign in again from this page, then refresh weather.';
+  }
+  return message;
+}
+
 async function refreshWeather({ reloadSecret = false } = {}) {
   if (!antinode || !isSignedIn) {
     setVaultStatus('Sign in required');
@@ -752,21 +712,19 @@ async function refreshWeather({ reloadSecret = false } = {}) {
   setVaultStatus('Loading…');
 
   try {
-    const result = await antinode.getSecret(secretName);
+    const result = await antinode.secret(secretName);
     cachedSecret = typeof result === 'string' ? result.trim() : String(result?.value || '').trim();
     if (!cachedSecret) throw new Error(`Secret ${secretName} is empty`);
     setVaultStatus('Vault ready', true);
   } catch (err) {
     cachedSecret = null;
     setVaultStatus('Missing');
-    const message = err?.message || String(err);
+    console.warn('[horizon-atlas] vault secret', err);
     setWeatherUi({
       icon: '!',
       condition: 'Vault needed',
       temp: '—',
-      detail: message.includes('rate limit')
-        ? 'Rate limited — wait a minute, then refresh.'
-        : `Add ${secretName} in Manage → Secrets, then refresh.`,
+      detail: vaultSecretErrorDetail(err),
       ready: false,
     });
     return;
@@ -840,10 +798,9 @@ async function handleSignIn() {
     if (initError) throw initError;
     await loadAntinode();
   }
-  // Tenant loader defaults scope — see services/docs/TENANT_SDK.md
-  const loginResult = await antinode.login();
-  if (!loginResult?.signed_in) return;
-  const session = await refreshTenantSession(loginResult);
+  if (!sessionHost?.login) throw new Error('Antinode session host unavailable');
+  const session = await sessionHost.login();
+  if (!session?.signed_in) return;
   setSessionUi(session);
 }
 
@@ -887,20 +844,21 @@ async function bootstrap() {
     return;
   }
 
-  if (typeof antinode.on_session_change !== 'function') {
-    initError = new Error('Antinode SDK did not load session helpers.');
+  if (typeof antinode.createSessionHost !== 'function') {
+    initError = new Error('Antinode SDK did not load createSessionHost.');
     showError(initError.message);
     return;
   }
 
   let wasSignedIn = false;
-  antinode.on_session_change((session) => {
-    const applySession = (snapshot) => {
-      const signedIn = !!(snapshot && snapshot.signed_in);
-      setSessionUi(snapshot);
+  sessionHost = await antinode.createSessionHost({
+    autoStart: false,
+    onSessionChange(session) {
+      const signedIn = !!(session && session.signed_in);
+      setSessionUi(session);
       if (signedIn && !wasSignedIn) {
-      scheduleWeatherRefresh().catch(() => {});
-      scheduleAiMount().catch(() => {});
+        scheduleWeatherRefresh().catch(() => {});
+        scheduleAiMount().catch(() => {});
         scheduleGoogleDriveRefresh({ forceLoading: true }).catch(() => {});
         renderEntries();
       }
@@ -912,19 +870,11 @@ async function bootstrap() {
         setDriveUi();
       }
       wasSignedIn = signedIn;
-    };
-
-    const signedIn = !!(session && session.signed_in);
-    if (signedIn && !tenantIdFromSession(session)) {
-      void refreshTenantSession(session).then((fresh) => applySession(fresh ?? session));
-      return;
-    }
-    applySession(session);
+    },
   });
 
-  const session = await antinode.session().catch(() => null);
-  setSessionUi(session);
-  const signedInOnLoad = !!(session && session.signed_in);
+  await sessionHost.start();
+  const signedInOnLoad = sessionHost.isSignedIn();
   wasSignedIn = signedInOnLoad;
 
   if (signedInOnLoad) {
