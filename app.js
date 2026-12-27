@@ -793,15 +793,22 @@ async function fetchTrailWeather(place) {
   };
 }
 
-async function handleSignIn() {
-  if (!antinode) {
-    if (initError) throw initError;
-    await loadAntinode();
+/** Call synchronously from the sign-in click — session-host opens the OAuth popup before any await. */
+function onGateSignInClick() {
+  if (initError) {
+    showError(initError?.message || String(initError));
+    return;
   }
-  if (!sessionHost?.login) throw new Error('Antinode session host unavailable');
-  const session = await sessionHost.login();
-  if (!session?.signed_in) return;
-  setSessionUi(session);
+  if (!sessionHost?.login) {
+    showError('Sign-in is still loading. Wait a moment and try again.');
+    return;
+  }
+  void sessionHost.login()
+    .then((session) => {
+      if (!session?.signed_in) return;
+      setSessionUi(session);
+    })
+    .catch((err) => showError(err?.message || String(err)));
 }
 
 function handleSaveEntry() {
@@ -827,9 +834,7 @@ async function bootstrap() {
   if (els.entryDate) els.entryDate.value = todayIso();
   renderEntries();
 
-  els.gateSigninBtn?.addEventListener('click', () => {
-    handleSignIn().catch((err) => showError(err?.message || String(err)));
-  });
+  els.gateSigninBtn?.addEventListener('click', onGateSignInClick);
   els.saveEntryBtn?.addEventListener('click', handleSaveEntry);
   els.refreshWeatherBtn?.addEventListener('click', () => {
     scheduleWeatherRefresh({ reloadSecret: true }).catch((err) => showError(err?.message || String(err)));
